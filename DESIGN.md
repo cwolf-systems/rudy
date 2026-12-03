@@ -230,16 +230,28 @@ Layers, each covering what the one above can miss:
    opt-in path: a manifest of exactly what would be sent, project and agent exclusions, and a
    redaction pass, with local models as an option.
 
-## Proving it
+## Reliability evaluation
 
-Every claim about speed, memory or quality is a measurement registered before it is run:
+A good figure on a friendly input says little about whether a tool works on a real corpus: rudy's
+first benchmark looked strong while a truncated line silently swallowed the records after it.
+So rudy is evaluated by six questions about behaviour, not by a headline number. Each is answered
+with rates and counts, and its method is fixed before the run.
 
-- **Memory:** `npm run bench` profiles two corpus sizes with the same 128 MiB record and reports
-  the peak RSS (the OS's figure) and the heap still live after a full collection. Measured: the
-  live heap is the same at 254 MiB and 1.1 GiB (6.9 and 7.1 MiB), so what the profiler holds does
-  not grow with the corpus or the largest record; peak RSS rises (74 to 108 MiB) as V8 enlarges
-  its heap under a steady rate of short-lived allocations. Cutting those allocations is the next
-  step for a flat RSS, and is to be measured the same way.
-- **Speed:** throughput of the scan; later, end-to-end time and tokens per session.
-- **Quality:** narratives and profiles compared on a small, non-sensitive set against a reference,
-  with the comparison method fixed before the comparison.
+| Question | Parser and profiler (now) | Model stages (later) |
+|---|---|---|
+| **Does it complete without intervention?** | Completion rate over a **corpus matrix**: sizes, record shapes, files that grow, vanish or shrink during the run, malformed and truncated lines, records of hundreds of megabytes. It must never crash and never exceed its memory bound. | Sessions processed end to end with no retry or manual step |
+| **How often does it make mistakes?** | Attribution error against hand-checked fixtures (exact bytes per category); how often the conservation check fails | Share of claims whose cited events do not support them (found by a verifier); error against a hand-checked set |
+| **Are its mistakes predictable?** | Every input it does not understand lands in a named, counted bucket (unknown shape, partial tail, malformed line), never silently in a wrong category | A failure taxonomy (missed steering, wrong lane, invented outcome) with a rate per class |
+| **Does it handle unfamiliar inputs?** | A **fuzzer** with four invariants: no crash, bounded memory, exact conservation, unknowns visible. Inputs: random and adversarial JSON, deep nesting, huge keys, invalid UTF-8, NUL bytes, CRLF, new record types, other agents' formats | Transcripts from tools and working styles it was not designed around |
+| **Can the remaining failures be found and removed?** | A **failure ledger**: every failure seen becomes a fixture and a regression test (`test/regressions/`) before it is fixed | The same, with the verifier blocking unsupported claims |
+| **Is it consistent across attempts?** | Identical output for identical input under any chunking (tested); time and memory reported as a distribution over repeated runs, not a single run | Run-to-run agreement and stability under resampled sessions; a profile ships only when stable |
+
+Speed is a secondary property and is reported as such: `npm run bench` profiles two corpus sizes
+with the same 128 MiB record and reports throughput, the peak RSS (the OS's figure) and the heap
+still live after a full collection. Measured: the live heap is the same at 254 MiB and 1.1 GiB
+(6.9 and 7.1 MiB), so what the profiler holds does not grow with the corpus or the largest record;
+peak RSS rises (74 to 108 MiB) as V8 enlarges its heap under a steady rate of short-lived
+allocations. Cutting those allocations is the next step for a flat RSS, measured the same way.
+
+**Next:** the corpus matrix, the fuzzer and the failure ledger come before new features, so they
+also guard the parser and profiler already built.
