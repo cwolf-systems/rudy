@@ -1,0 +1,9 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+# corpora and profiles are local by nature: never commit transcripts
+corpus/
+*.jsonl
+!test/fixtures/**/*.jsonl

@@ -1,0 +1,29 @@
+{
+  "name": "rudy",
+  "version": "0.1.0",
+  "description": "Local-first analytics for high-volume AI agent sessions",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "rudy": "dist/app/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test && npm run build",
+    "bench": "npm run build && node dist/app/bench.js"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "typescript": "5.9.3",
+    "vite": "8.3.8",
+    "vitest": "5.1.1"
+  }
+}
