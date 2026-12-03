@@ -87,8 +87,22 @@ The first milestone is the **profiler**: it measures where a corpus's bytes go, 
 the design depends on. The skeleton, lane trees, work streams and analysis are designed
 ([DESIGN.md](DESIGN.md)) but not built yet.
 
-Measured with `npm run bench` on an Apple M4 laptop, on synthetic corpora with the same 128 MiB
-line in each:
+## How rudy is evaluated
+
+By how it behaves on real-world input, not by a headline number. Six questions
+([DESIGN.md](DESIGN.md#reliability-evaluation)), each answered with rates and counts:
+
+| Question | In place | Next |
+|---|---|---|
+| Does it complete without intervention? | Files that vanish, shrink or become unreadable mid-run are skipped and counted; files still being written are read to their listed size | A corpus matrix of sizes and shapes, run on every change |
+| How often does it make mistakes? | Hand-checked fixtures with exact bytes per category for each record shape; a conservation check that fails when any byte is lost or counted twice | Error rates for the model stages, from a verifier |
+| Are its mistakes predictable? | Input it does not understand is counted in a named row (malformed lines, partial last lines, other text), never put silently in a wrong one | A failure taxonomy for the model stages |
+| Does it handle unfamiliar inputs? | Truncated and malformed lines, missing final newlines, CRLF, nesting capped at 256 levels | A fuzzer: no crash, bounded memory, exact conservation, unknowns visible |
+| Can the remaining failures be found and removed? | Every bug found so far has a test that fails without its fix | A failure ledger (`test/regressions/`) |
+| Is it consistent across attempts? | Identical output for identical input at any chunk size, down to one byte | Time and memory as a distribution over repeated runs |
+
+Speed and memory come second. Measured with `npm run bench` on an Apple M4 laptop, on synthetic
+corpora with the same 128 MiB line in each:
 
 | Corpus | Transcripts | Largest line | Time | Peak memory (RSS) | Live heap after GC |
 |---|---|---|---|---|---|
