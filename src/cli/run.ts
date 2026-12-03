@@ -1,21 +1,27 @@
 // rudy's command line. Every command runs offline: the network is locked before anything else.
+//
+// Exit codes: 0 success, 1 failure (including a profile whose bytes do not add up), 2 a command
+// line that cannot be run as written.
 
-import { lockNetwork, RUDY_HOME } from '../runtime/index.ts';
-import { cleanCommand } from './clean.ts';
-import type { Io } from './io.ts';
-import { profileCommand } from './profile.ts';
+import { lockNetwork } from '../runtime/index.ts';
+import { CLEAN_HELP, cleanCommand } from './clean.ts';
+import { UsageError, type Io } from './io.ts';
+import { PROFILE_HELP, profileCommand } from './profile.ts';
+import { version } from './version.ts';
 
 export const HELP = `rudy: local-first analytics for high-volume AI agent sessions
 
 Usage:
-  rudy profile [dir] [--json] [--top N] [--exclude GLOB ...]
-      Where the bytes in your transcripts go, by category. Prints totals and file names only.
-      dir defaults to ~/.claude/projects. --exclude skips project folders matching GLOB (* wildcard).
-  rudy clean [--list] [--force]
-      Remove rudy's leftover work folders (${RUDY_HOME}/work). --list shows them without removing;
-      --force also removes those of runs still running.
+  ${PROFILE_HELP.replaceAll('\n', '\n  ')}
+
+  ${CLEAN_HELP.replaceAll('\n', '\n  ')}
+
+  rudy --version
 
 Nothing rudy reads or computes leaves this machine.`;
+
+const isUsage = (e: unknown): boolean =>
+  e instanceof UsageError || String((e as { code?: unknown }).code ?? '').startsWith('ERR_PARSE_ARGS');
 
 /** Runs one command and returns its exit code. */
 export async function run(argv: readonly string[], io: Io): Promise<number> {
@@ -27,6 +33,11 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
         return await profileCommand(rest, io);
       case 'clean':
         return cleanCommand(rest, io);
+      case '--version':
+      case '-v':
+      case 'version':
+        io.out(`${version()}\n`);
+        return 0;
       case undefined:
       case 'help':
       case '--help':
@@ -34,11 +45,15 @@ export async function run(argv: readonly string[], io: Io): Promise<number> {
         io.out(`${HELP}\n`);
         return 0;
       default:
-        io.err(`rudy: unknown command "${command}"\n\n${HELP}\n`);
-        return 2;
+        throw new UsageError(`unknown command "${command}"`);
     }
   } catch (err) {
-    io.err(`rudy: ${err instanceof Error ? err.message : String(err)}\n`);
+    const message = err instanceof Error ? err.message : String(err);
+    if (isUsage(err)) {
+      io.err(`rudy: ${message}\nRun "rudy help" for usage.\n`);
+      return 2;
+    }
+    io.err(`rudy: ${message}\n`);
     return 1;
   }
 }
