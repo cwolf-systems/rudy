@@ -25,13 +25,32 @@ small subagent transcripts beside a few orchestrator sessions of hundreds of meg
 value is reported as its encoded length, its decoded text only when short (≤ 64 bytes: keys,
 types, roles, tool names), and a 64-bit hash when long (≥ 1 KiB), so memory per record is
 constant. Strings are skipped with `Buffer.indexOf` on the closing quote, with backslash parity
-carried across chunk boundaries. A malformed line is skipped to the next newline.
+carried across chunk boundaries.
 
-`src/formats/claude-code/` attributes every string's bytes to a category from where it sits in the
-record. Content-block fields are attributed when the block closes (its `type` may come after its
-payload) and text when the record closes (it belongs to the user or the assistant by role).
-Everything not attributed (keys, numbers, ids, timestamps) is `structure`, so the categories add
-up to the file sizes exactly; the tests check that.
+A raw line feed always ends a record (JSON escapes it inside strings): one inside an open string,
+object or array means the line was cut short, so its bytes are reported as malformed and the next
+line starts a new record. A line holds one value; nesting past 256 levels is malformed. Every
+input byte is reported exactly once, as part of a record, a malformed line, a blank line or a
+partial last line, plus one for each line feed; a test checks this on damaged input at every
+chunking.
+
+`src/formats/claude-code/` attributes every string value's bytes to a category from where it sits
+in the record: `message.content` (a string or text blocks) to the user's or the agent's prose by
+role; thinking and signatures, with `redacted_thinking` counted as signature; `tool_use` and
+`server_tool_use` input; `tool_result` content as output or errors; anything under
+`toolUseResult` as the second copy; `source.data` of an image or document as media (never inside
+a tool input); and anywhere else, strings up to 64 bytes as structure and longer ones as other
+text (system messages, attachment bodies, summaries, block kinds the model does not know).
+Content-block fields are attributed when the block closes (its `type` may come after its
+payload) and text when the record closes. Hand-written fixtures, one per record shape, pin these
+rules with bytes counted by hand.
+
+The format attributes strings only. The profiler counts string bytes itself and assigns the rest
+(keys, numbers, punctuation, whitespace, line feeds, blank lines) to structure, then checks the
+total against the files' listed sizes. Each file is read only up to the size it was listed with,
+so the profile is one consistent snapshot even of a session still being written. A string the
+format drops or counts twice therefore shows up as unaccounted bytes, and attribution exceeding a
+record's size stops the run; tests plant both.
 
 Adapters for other agents (Codex, Cursor, Gemini) produce the same events and categories.
 
@@ -62,7 +81,8 @@ memory budget?
 
 **Arms.**
 
-- **A. DuckDB** (`@duckdb/node-api`, one pinned version): columnar, vectorised, out of core
+- **A. DuckDB** (`@duckdb/node-api` on the DuckDB 1.4 LTS line, one stated version at least two
+  weeks old at the time of the run, recorded with the results): columnar, vectorised, out of core
   under `SET memory_limit`. Locked down for the run: extension auto-install and auto-load off,
   no `httpfs`, external access limited to the work folder.
 - **B. `node:sqlite`**: built into Node, no dependency; a row store, WAL mode, indexes on the
@@ -176,17 +196,36 @@ the invariants cannot explain.
 
 Layers, each covering what the one above can miss:
 
-1. **In-process egress guard (built).** Every command locks the network first: `fetch`, HTTP and
-   HTTPS requests, raw TCP/TLS/UDP sockets and DNS lookups throw. Only
-   `src/lib/egress-guard.ts` may import network APIs, enforced by a test.
-2. **OS sandbox (next).** `rudy --sandbox` relaunches itself under a profile that denies all
+1. **In-process egress guard (built).** Every command locks the network first
+   (`src/runtime/egress-guard.ts`). These then throw: `fetch`, `WebSocket`, `EventSource`;
+   `http`/`https` `request` and `get`, `http2.connect`; `net.connect`, `net.createConnection`,
+   `net.Socket.prototype.connect` (every TCP and TLS client), `tls.connect`;
+   `dgram.createSocket` and a UDP socket's `send` and `connect`; every `lookup*`, `resolve*` and
+   `reverse` on `dns`, `dns/promises` and both `Resolver` prototypes (so resolvers made earlier
+   are covered); every `child_process` function and `ChildProcess.prototype.spawn`,
+   `cluster.fork`, `worker_threads.Worker` (a child or worker would load unlocked modules);
+   `process.dlopen` and `process.binding`. `syncBuiltinESMExports()` makes named ES imports see
+   the replacements. A test starts a TCP and a UDP listener before locking and requires every
+   route to throw and neither listener to hear anything; the DNS and `child_process` routes are
+   enumerated from Node's modules, not from the guard's list. Only the guard may import network
+   or process-spawning modules, and no module may use `require`, `createRequire`, a computed
+   `import()` or the web network APIs (an architecture test, reading imports with TypeScript's
+   pre-processor). **Gaps:** native code loaded before the lock, and a reference to one of these
+   functions captured before it.
+2. **OS sandbox (next, not built).** `rudy --sandbox` relaunches itself under a profile that denies all
    network and allows reading only the transcripts and writing only its work folder: Seatbelt on
    macOS (`sandbox-exec`, deprecated but functional on macOS 15), bubblewrap on Linux, or Docker
    with `--network none --read-only` elsewhere. The kernel enforces it, so a bug or a native module
    cannot send anything either.
 3. **Private, temporary work (built).** Everything rudy writes lives in
-   `~/.rudy/work/<run>/` (mode 0700) with an owner record, removed at exit, on interruption or
-   crash; folders of killed runs are swept at the next start; `rudy clean` lists or removes them.
+   `$RUDY_HOME/work/<run>/` (`RUDY_HOME` defaults to `~/.rudy`; mode 0700). A run's folder is made
+   under a temporary name, given an owner record (tool, pid, start time) and only then renamed
+   into place. The library disposes it with `dispose()` or `using`; the CLI also disposes it at
+   exit, on SIGINT, SIGTERM and SIGHUP, and on an uncaught exception or rejection. Folders of
+   runs killed outright are swept at the next start; `rudy clean` lists or removes them. A sweep
+   removes only folders named like a run that hold a valid owner record of a dead process, or
+   have none and are older than ten minutes, inside a work folder carrying rudy's marker; rudy
+   refuses a `work` folder it did not create.
 4. **What would leave, shown first (planned).** Any future model call goes through one explicit,
    opt-in path: a manifest of exactly what would be sent, project and agent exclusions, and a
    redaction pass, with local models as an option.
@@ -195,8 +234,12 @@ Layers, each covering what the one above can miss:
 
 Every claim about speed, memory or quality is a measurement registered before it is run:
 
-- **Memory:** peak RSS bounded and independent of corpus size, with a single oversized record in
-  the benchmark (`npm run bench`).
+- **Memory:** `npm run bench` profiles two corpus sizes with the same 128 MiB record and reports
+  the peak RSS (the OS's figure) and the heap still live after a full collection. Measured: the
+  live heap is the same at 254 MiB and 1.1 GiB (6.9 and 7.1 MiB), so what the profiler holds does
+  not grow with the corpus or the largest record; peak RSS rises (74 to 108 MiB) as V8 enlarges
+  its heap under a steady rate of short-lived allocations. Cutting those allocations is the next
+  step for a flat RSS, and is to be measured the same way.
 - **Speed:** throughput of the scan; later, end-to-end time and tokens per session.
 - **Quality:** narratives and profiles compared on a small, non-sensitive set against a reference,
   with the comparison method fixed before the comparison.
