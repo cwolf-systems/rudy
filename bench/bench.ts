@@ -8,13 +8,14 @@ import { execFileSync } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { renderText, type CorpusProfile } from '../src/features/profile/index.ts';
+import { disposeOnExit } from '../src/cli/index.ts';
 import { createWorkspace } from '../src/runtime/index.ts';
 import { writeCorpus } from '../src/testing/index.ts';
 
 const targetMiB = Number(process.argv[2] ?? 512);
 const giantMiB = Number(process.argv[3] ?? 128);
 
-const ws = createWorkspace();
+const ws = disposeOnExit(createWorkspace());
 const root = ws.path('corpus');
 // about 60 KiB per session at these settings: size the corpus from the target
 const sessionsPerProject = Math.max(1, Math.round((targetMiB * 1024) / 60 / 4 / 5));
