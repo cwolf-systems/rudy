@@ -4,6 +4,23 @@
   "description": "Local-first analytics for high-volume AI agent sessions",
   "license": "Apache-2.0",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cwolf-systems/rudy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cwolf-systems/rudy/issues"
+  },
+  "homepage": "https://github.com/cwolf-systems/rudy#readme",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "bin": {
     "rudy": "dist/cli/bin.js"
   },
@@ -15,6 +32,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",

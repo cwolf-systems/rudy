@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listTranscripts, matchesGlob } from '../../src/formats/claude-code/index.ts';
+import { listTranscripts } from '../../src/formats/claude-code/index.ts';
 
 function tree(paths: string[]): string {
   const root = mkdtempSync(join(tmpdir(), 'rudy-layout-'));
@@ -56,9 +56,7 @@ describe('Claude Code layout', () => {
   });
 
   it('excludes project folders by a * wildcard', async () => {
-    expect(matchesGlob('-work-app-lane', '*-app-*')).toBe(true);
-    expect(matchesGlob('-work-api', '*-app-*')).toBe(false);
-    const { files } = await listTranscripts(tree(['keep/s.jsonl', 'x-app-y/s.jsonl']), ['*-app-*']);
-    expect(files.map((f) => f.rel)).toEqual(['keep/s.jsonl']);
+    const { files } = await listTranscripts(tree(['keep/s.jsonl', 'x-app-y/s.jsonl', '-work-api/s.jsonl', 'a.b/s.jsonl']), ['*-app-*', 'a?b']);
+    expect(files.map((f) => f.rel)).toEqual(['-work-api/s.jsonl', 'a.b/s.jsonl', 'keep/s.jsonl']); // ? and . are literal
   });
 });
