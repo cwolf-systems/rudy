@@ -1,0 +1,1 @@
+{"type":"user","message":{"role":"user","content":"Fix the flaky test in the scanner and run the whole suite before you push anything."},"uuid":"u-1"}

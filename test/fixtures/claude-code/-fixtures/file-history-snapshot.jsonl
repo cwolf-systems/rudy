@@ -1,0 +1,1 @@
+{"type":"file-history-snapshot","messageId":"msg-1","snapshot":{"messageId":"msg-1","trackedFileBackups":{"src/a.ts":{"backupFileName":"3f2a9c1e4b7d8a6f5e0c2b1a9d8e7f6c5b4a3928@v2-backup-of-src-a-ts-before-edit","version":2,"backupTime":"2026-11-01T10:00:02.000Z"}},"timestamp":"2026-11-01T10:00:02.000Z"},"isSnapshotUpdate":false}

@@ -1,0 +1,1 @@
+{"type":"assistant","message":{"id":"msg-4","role":"assistant","model":"model-x","content":[{"type":"tool_use","id":"toolu_9","name":"Write","input":{"file_path":"/tmp/x.json","data":"{\"name\":\"rudy\",\"version\":\"0.1.0\",\"description\":\"Local-first analytics\"}"}}]},"uuid":"u-tid-1"}

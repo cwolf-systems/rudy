@@ -1,0 +1,1 @@
+{"type":"attachment","attachment":{"type":"new_file","filename":"src/a.ts","content":{"type":"text","file":{"filePath":"src/a.ts","content":"export const answer = 42;\nexport function double(n: number): number {\n  return n * 2;\n}\n","numLines":4}}},"uuid":"u-att-1","timestamp":"2026-11-01T10:00:01.000Z"}

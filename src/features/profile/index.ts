@@ -1,2 +1,6 @@
-export { profileCorpus, MAX_HASHES, type CorpusProfile, type FileProfile, type Totals, type ProfileOptions } from './profile.ts';
-export { renderText, renderJson, condensedBytes, unaccountedBytes } from './report.ts';
+export {
+  profileCorpus, MAX_HASHES, AttributionError, FileChangedError,
+  type CorpusProfile, type FileProfile, type Totals, type ProfileOptions,
+} from './profile.ts';
+export { renderText, renderJson, condensedBytes, unaccountedBytes, SCHEMA_VERSION } from './report.ts';
+export { CONDENSED_OUTPUT, CONDENSED_ERROR } from './condense.ts';
