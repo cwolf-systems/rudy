@@ -51,6 +51,10 @@ export function renderText(p: CorpusProfile): string {
   const { all, main, subagent } = p;
   lines.push(`Profile of ${p.root}`);
   lines.push(`${all.files} transcripts (${main.files} main, ${subagent.files} subagent), ${mb(all.bytes)} MiB, ${all.records} records${all.malformedLines ? `, ${all.malformedLines} malformed lines` : ''}`);
+  const { vanished, unreadable, changed, unreadableFolders } = p.skipped;
+  if (vanished + unreadable + changed + unreadableFolders > 0) {
+    lines.push(`Skipped: ${vanished} transcripts gone before they were read, ${unreadable} unreadable, ${changed} shrank while read; ${unreadableFolders} unreadable folders`);
+  }
   lines.push('');
   lines.push(`${'Where the bytes are'.padEnd(44)}${'MiB'.padStart(9)}${'all'.padStart(8)}${'main'.padStart(8)}${'subagent'.padStart(10)}`);
   const ga = groups(all), gm = groups(main), gs = groups(subagent);

@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -37,7 +37,7 @@ function corpus(files: Record<string, string>): string {
 
 describe('profileCorpus', () => {
   it('reads every transcript, main and subagent, and nothing else', async () => {
-    const files = await listTranscripts(root);
+    const { files } = await listTranscripts(root);
     expect(profile.all.files).toBe(3 * 4 + 3 * 4 * 3 + 1);
     expect(profile.main.files).toBe(3 * 4 + 1);
     expect(profile.subagent.files).toBe(3 * 4 * 3);
@@ -121,6 +121,20 @@ describe('profileCorpus', () => {
     expect(p.all.bytes).toBe(2 * rec.length);
     expect(p.all.records).toBe(2);
     expect(unaccountedBytes(p.all)).toBe(0);
+  });
+
+  it('skips and counts a transcript that vanishes or cannot be read, and carries on', async () => {
+    const rec = '{"type":"user","message":{"role":"user","content":"hello"}}\n';
+    const dir = corpus({ 'a.jsonl': rec, 'b.jsonl': rec, 'c.jsonl': rec, 'd.jsonl': rec });
+    chmodSync(join(dir, '-p', 'c.jsonl'), 0o000);
+    const p = await profileCorpus(dir, {
+      onFile: (done) => { if (done === 1) rmSync(join(dir, '-p', 'b.jsonl')); },
+    });
+    chmodSync(join(dir, '-p', 'c.jsonl'), 0o600);
+    expect(p.skipped).toEqual({ vanished: 1, unreadable: 1, changed: 0, unreadableFolders: 0 });
+    expect(p.all.files).toBe(2);
+    expect(unaccountedBytes(p.all)).toBe(0);
+    expect(renderText(p)).toContain('Skipped: 1 transcripts gone before they were read, 1 unreadable');
   });
 
   it('finds the outputs shared between sessions, and condenses below the original', () => {

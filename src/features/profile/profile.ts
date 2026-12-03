@@ -55,10 +55,22 @@ export interface CorpusProfile {
   subagent: Totals;
   /** The largest transcripts, largest first. */
   largest: FileProfile[];
+  /** Transcripts listed but not profiled, and folders that could not be read. */
+  skipped: Skipped;
   hashSetFull: boolean;
   seconds: number;
   /** The process's peak resident memory so far, as the OS reports it. */
   peakRssMiB: number;
+}
+
+export interface Skipped {
+  /** Gone between listing and reading. */
+  vanished: number;
+  /** Not readable (permissions). */
+  unreadable: number;
+  /** Shorter than listed when read. */
+  changed: number;
+  unreadableFolders: number;
 }
 
 export interface ProfileOptions {
@@ -101,16 +113,26 @@ const byPath = (a: { rel: string }, b: { rel: string }): number => (a.rel < b.re
 
 export async function profileCorpus(root: string, opts: ProfileOptions = {}): Promise<CorpusProfile> {
   const started = process.hrtime.bigint();
-  const files = await listTranscripts(root, opts.exclude ?? []);
+  const { files, unreadableFolders } = await listTranscripts(root, opts.exclude ?? []);
   const seen = new HashSet64();
   const buf = Buffer.allocUnsafe(CHUNK_BYTES);
   const result: CorpusProfile = {
     root, all: zero(), main: zero(), subagent: zero(), largest: [], hashSetFull: false, seconds: 0, peakRssMiB: 0,
+    skipped: { vanished: 0, unreadable: 0, changed: 0, unreadableFolders },
   };
   const top = opts.top ?? 10;
 
   for (const [n, file] of files.entries()) {
-    const fp = await profileFile(file, seen, buf);
+    let fp: FileProfile;
+    try {
+      fp = await profileFile(file, seen, buf);
+    } catch (e) {
+      const why = skipReason(e);
+      if (!why) throw e;
+      result.skipped[why]++;
+      opts.onFile?.(n + 1, files.length);
+      continue;
+    }
     if (seen.size >= MAX_HASHES) result.hashSetFull = true;
     add(result.all, fp);
     add(file.kind === 'main' ? result.main : result.subagent, fp);
@@ -123,6 +145,15 @@ export async function profileCorpus(root: string, opts: ProfileOptions = {}): Pr
   result.seconds = Number(process.hrtime.bigint() - started) / 1e9;
   result.peakRssMiB = Math.round(process.resourceUsage().maxRSS / 1024); // maxRSS is in KiB
   return result;
+}
+
+/** Why a file that failed to read is skipped rather than ending the run, if it is. */
+function skipReason(e: unknown): 'vanished' | 'unreadable' | 'changed' | undefined {
+  if (e instanceof FileChangedError) return 'changed';
+  const code = (e as NodeJS.ErrnoException).code;
+  if (code === 'ENOENT') return 'vanished';
+  if (code === 'EACCES' || code === 'EPERM') return 'unreadable';
+  return undefined;
 }
 
 /** A file was shorter than its listed size when read: it changed during the run. */
