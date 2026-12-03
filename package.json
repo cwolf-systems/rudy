@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "rudy": "dist/app/cli.js"
+    "rudy": "dist/cli/bin.js"
   },
   "files": [
     "dist"
@@ -18,7 +18,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build",
-    "bench": "npm run build && node dist/app/bench.js"
+    "bench": "npm run build && node bench/bench.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

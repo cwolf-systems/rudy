@@ -31,11 +31,12 @@ const QUOTE = 0x22, BACKSLASH = 0x5c, LF = 0x0a, CR = 0x0d, SPACE = 0x20, TAB = 
 const OPEN_OBJ = 0x7b, CLOSE_OBJ = 0x7d, OPEN_ARR = 0x5b, CLOSE_ARR = 0x5d, COLON = 0x3a, COMMA = 0x2c;
 const PRIMITIVE_MAX = 32;
 
-const enum Mode { Value, String, Primitive, Skip }
+// scanner modes
+const VALUE = 0, STRING = 1, PRIMITIVE = 2, SKIP = 3;
 const OBJECT = 0, ARRAY = 1;
 
 export class JsonlScanner {
-  private mode: Mode = Mode.Value;
+  private mode = VALUE;
   // container stack: kind per level, and whether an object expects a key next
   private kinds: number[] = [];
   private expectKey: boolean[] = [];
@@ -52,7 +53,11 @@ export class JsonlScanner {
 
   private prim = '';
 
-  constructor(private readonly on: ScanHandler) {}
+  private readonly on: ScanHandler;
+
+  constructor(on: ScanHandler) {
+    this.on = on;
+  }
 
   write(buf: Buffer): void {
     const n = buf.length;
@@ -60,13 +65,13 @@ export class JsonlScanner {
     let mark = 0; // start of the bytes not yet counted into recordBytes
     while (i < n) {
       switch (this.mode) {
-        case Mode.String:
+        case STRING:
           i = this.readString(buf, i, n);
           continue;
-        case Mode.Primitive:
+        case PRIMITIVE:
           i = this.readPrimitive(buf, i, n);
           continue;
-        case Mode.Skip: {
+        case SKIP: {
           const nl = buf.indexOf(LF, i);
           if (nl < 0) { i = n; continue; }
           this.recordBytes += nl - mark;
@@ -122,14 +127,14 @@ export class JsonlScanner {
           this.hash = null;
           this.trailingBackslashes = 0;
           this.sawValue = true;
-          this.mode = Mode.String;
+          this.mode = STRING;
           i++;
           break;
         default:
           if (depth > 0 && this.kinds[depth - 1] === OBJECT && this.expectKey[depth - 1]) { this.fail(); i++; break; }
           this.prim = '';
           this.sawValue = true;
-          this.mode = Mode.Primitive;
+          this.mode = PRIMITIVE;
           break;
       }
     }
@@ -138,8 +143,8 @@ export class JsonlScanner {
 
   /** Call at end of input: a final record without a trailing newline still counts. */
   end(): void {
-    if (this.mode === Mode.Primitive) this.finishPrimitive();
-    if (this.mode === Mode.Skip || this.mode === Mode.String || this.kinds.length > 0) {
+    if (this.mode === PRIMITIVE) this.finishPrimitive();
+    if (this.mode === SKIP || this.mode === STRING || this.kinds.length > 0) {
       if (this.recordBytes > 0) this.on.malformed(this.recordBytes);
     } else if (this.sawValue) {
       this.on.record(this.recordBytes);
@@ -148,7 +153,7 @@ export class JsonlScanner {
   }
 
   private reset(): void {
-    this.mode = Mode.Value;
+    this.mode = VALUE;
     this.kinds.length = 0;
     this.expectKey.length = 0;
     this.sawValue = false;
@@ -157,7 +162,7 @@ export class JsonlScanner {
   }
 
   private fail(): void {
-    this.mode = Mode.Skip;
+    this.mode = SKIP;
     this.kinds.length = 0;
     this.expectKey.length = 0;
   }
@@ -180,7 +185,7 @@ export class JsonlScanner {
       if (run % 2 === 1) { from = q + 1; continue; } // an escaped quote
       this.take(buf, start, q);
       this.trailingBackslashes = 0;
-      this.mode = Mode.Value;
+      this.mode = VALUE;
       this.finishString();
       return q + 1;
     }
@@ -238,7 +243,7 @@ export class JsonlScanner {
   }
 
   private finishPrimitive(): void {
-    this.mode = Mode.Value;
+    this.mode = VALUE;
     this.on.primitive(this.prim);
   }
 }

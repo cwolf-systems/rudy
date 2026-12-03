@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cleanAll, createWorkspace, listWork, sweepStale } from '../../src/lib/workspace.js';
+import { cleanAll, createWorkspace, listWork, sweepStale } from '../../src/runtime/index.ts';
 
 const home = (): string => mkdtempSync(join(tmpdir(), 'rudy-home-'));
 

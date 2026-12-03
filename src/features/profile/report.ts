@@ -1,7 +1,7 @@
 // The profile as a short text report (or JSON). It prints totals and file names only: no
 // transcript content is ever shown.
 
-import type { CorpusProfile, Totals } from './profile.js';
+import type { CorpusProfile, Totals } from './profile.ts';
 
 const MiB = 1048576;
 const mb = (n: number): string => (n / MiB >= 100 ? (n / MiB).toFixed(0) : (n / MiB).toFixed(1));

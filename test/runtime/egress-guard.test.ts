@@ -3,7 +3,7 @@ import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
-import { EgressBlockedError, isNetworkLocked, lockNetwork } from '../../src/lib/egress-guard.js';
+import { EgressBlockedError, isNetworkLocked, lockNetwork } from '../../src/runtime/index.ts';
 
 describe('lockNetwork', () => {
   it('makes every way out of the process throw', async () => {

@@ -2,9 +2,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { mkdtempSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CATEGORIES } from '../../src/formats/claude-code/index.js';
-import { condensedBytes, listTranscripts, profileCorpus, renderText, unaccountedBytes, type CorpusProfile } from '../../src/features/profile/index.js';
-import { writeCorpus } from '../../src/testing/index.js';
+import { CATEGORIES, listTranscripts } from '../../src/formats/claude-code/index.ts';
+import { condensedBytes, profileCorpus, renderText, unaccountedBytes, type CorpusProfile } from '../../src/features/profile/index.ts';
+import { writeCorpus } from '../../src/testing/index.ts';
 
 let root: string;
 let written: number;

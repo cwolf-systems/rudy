@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { HASH_MIN, JsonlScanner, SMALL_MAX, type ScanHandler } from '../../src/lib/jsonl-scanner.js';
-import { seeded, text, type Rng } from '../../src/testing/index.js';
+import { HASH_MIN, JsonlScanner, SMALL_MAX, type ScanHandler } from '../../src/lib/index.ts';
+import { seeded, text, type Rng } from '../../src/testing/index.ts';
 
 type Event = string;
 

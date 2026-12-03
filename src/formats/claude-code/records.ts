@@ -10,7 +10,7 @@
 // after its payload in key order; text is attributed when the record closes, because it belongs
 // to the user or the assistant by the record's role.
 
-import type { ScanHandler } from '../../lib/jsonl-scanner.js';
+import type { ScanHandler } from '../../lib/index.ts';
 
 export const CATEGORIES = [
   'userText', 'assistantText', 'thinking', 'signature', 'toolInput', 'toolOutput', 'toolError',
@@ -38,7 +38,8 @@ export const CONDENSED_ERROR = 4096;
 
 // What a container is, for attribution: the record, its message, the content array, one block
 // in it, or anything else (whose strings belong to the nearest enclosing role above).
-const enum Role { Record, Message, Content, Block, Other }
+const RECORD = 0, MESSAGE = 1, CONTENT = 2, BLOCK = 3, OTHER = 4;
+type Role = typeof RECORD | typeof MESSAGE | typeof CONTENT | typeof BLOCK | typeof OTHER;
 
 interface Frame {
   role: Role;
@@ -62,21 +63,24 @@ export class ClaudeCodeRecords implements ScanHandler {
   private toolResults = 0;
   private condensedOutput = 0;
 
-  constructor(
-    private readonly onRecord: (r: RecordProfile) => void,
-    private readonly onMalformed: (bytes: number) => void = () => {},
-  ) {}
+  private readonly onRecord: (r: RecordProfile) => void;
+  private readonly onMalformed: (bytes: number) => void;
+
+  constructor(onRecord: (r: RecordProfile) => void, onMalformed: (bytes: number) => void = () => {}) {
+    this.onRecord = onRecord;
+    this.onMalformed = onMalformed;
+  }
 
   open(kind: 'object' | 'array'): void {
     const depth = this.stack.length;
     const parent = this.stack[depth - 1];
-    let role = Role.Other;
-    if (depth === 0) role = kind === 'object' ? Role.Record : Role.Other;
-    else if (parent!.role === Role.Record && parent!.key === 'message' && kind === 'object') role = Role.Message;
-    else if (parent!.role === Role.Message && parent!.key === 'content' && kind === 'array') role = Role.Content;
-    else if (parent!.role === Role.Content && kind === 'object' && this.block < 0) role = Role.Block;
+    let role: Role = OTHER;
+    if (depth === 0) role = kind === 'object' ? RECORD : OTHER;
+    else if (parent!.role === RECORD && parent!.key === 'message' && kind === 'object') role = MESSAGE;
+    else if (parent!.role === MESSAGE && parent!.key === 'content' && kind === 'array') role = CONTENT;
+    else if (parent!.role === CONTENT && kind === 'object' && this.block < 0) role = BLOCK;
     const frame: Frame = { role, key: undefined };
-    if (role === Role.Block) {
+    if (role === BLOCK) {
       frame.fields = new Map();
       frame.imageBytes = 0;
       frame.hashes = [];
@@ -88,7 +92,7 @@ export class ClaudeCodeRecords implements ScanHandler {
 
   close(): void {
     const frame = this.stack.pop();
-    if (frame?.role === Role.Block) {
+    if (frame?.role === BLOCK) {
       this.closeBlock(frame);
       this.block = -1;
     }
@@ -105,7 +109,7 @@ export class ClaudeCodeRecords implements ScanHandler {
     if (!top) { this.tally.otherText += bytes; return; }
     const record = this.stack[0]!;
     // the structured copy of a tool result: everything under the record's toolUseResult key
-    if (this.block < 0 && record.role === Role.Record && record.key === 'toolUseResult') {
+    if (this.block < 0 && record.role === RECORD && record.key === 'toolUseResult') {
       this.tally.resultCopy += bytes;
       return;
     }
@@ -121,9 +125,9 @@ export class ClaudeCodeRecords implements ScanHandler {
       }
       return;
     }
-    if (top.role === Role.Record && top.key === 'type') { this.recType = text; return; }
-    if (top.role === Role.Message && top.key === 'role') { this.role = text; return; }
-    if (top.role === Role.Message && top.key === 'content') { this.pendingText += bytes; return; }
+    if (top.role === RECORD && top.key === 'type') { this.recType = text; return; }
+    if (top.role === MESSAGE && top.key === 'role') { this.role = text; return; }
+    if (top.role === MESSAGE && top.key === 'content') { this.pendingText += bytes; return; }
     // anything else is metadata: ids, timestamps, cwd, version, model names, summaries
   }
 

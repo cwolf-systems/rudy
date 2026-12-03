@@ -7,9 +7,8 @@
 // report says so).
 
 import { open } from 'node:fs/promises';
-import { ClaudeCodeRecords, CATEGORIES, emptyTally, type Tally } from '../../formats/claude-code/index.js';
-import { HashSet64, JsonlScanner } from '../../lib/index.js';
-import { listTranscripts, type TranscriptFile } from './walk.js';
+import { ClaudeCodeRecords, CATEGORIES, emptyTally, listTranscripts, type Tally, type TranscriptFile } from '../../formats/claude-code/index.ts';
+import { HashSet64, JsonlScanner } from '../../lib/index.ts';
 
 export const MAX_HASHES = 2_000_000;
 

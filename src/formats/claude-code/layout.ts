@@ -1,4 +1,4 @@
-// The transcript files under a Claude Code projects folder: <project>/<session>.jsonl for main
+// Claude Code's folder layout: the transcript files under a projects folder: <project>/<session>.jsonl for main
 // sessions and <project>/<session>/subagents/<agent>.jsonl for the agents a session started.
 
 import { readdir, stat } from 'node:fs/promises';

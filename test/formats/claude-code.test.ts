@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import {
   CATEGORIES, CONDENSED_ERROR, CONDENSED_OUTPUT, ClaudeCodeRecords, emptyTally, type RecordProfile, type Tally,
-} from '../../src/formats/claude-code/index.js';
-import { HASH_MIN, JsonlScanner, SMALL_MAX } from '../../src/lib/index.js';
-import { seeded, sessionLines } from '../../src/testing/index.js';
+} from '../../src/formats/claude-code/index.ts';
+import { HASH_MIN, JsonlScanner, SMALL_MAX } from '../../src/lib/index.ts';
+import { seeded, sessionLines } from '../../src/testing/index.ts';
 
 // An independent attribution from JSON.parse's tree, following the same rules as records.ts.
 const enc = (s: string): string => JSON.stringify(s).slice(1, -1);

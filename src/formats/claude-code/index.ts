@@ -7,4 +7,5 @@ export {
   type Category,
   type Tally,
   type RecordProfile,
-} from './records.js';
+} from './records.ts';
+export { listTranscripts, matchesGlob, type TranscriptFile } from './layout.ts';

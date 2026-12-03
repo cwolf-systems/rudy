@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { HashSet64 } from '../../src/lib/hash-set64.js';
-import { seeded } from '../../src/testing/index.js';
+import { HashSet64 } from '../../src/lib/index.ts';
+import { seeded } from '../../src/testing/index.ts';
 
 const hex = (rng: () => number): string =>
   Array.from({ length: 2 }, () => Math.floor(rng() * 2 ** 32).toString(16).padStart(8, '0')).join('');

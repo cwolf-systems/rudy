@@ -7,11 +7,10 @@
 import { execFileSync } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { renderText, type CorpusProfile } from '../features/profile/index.js';
-import { createWorkspace, lockNetwork } from '../lib/index.js';
-import { writeCorpus } from '../testing/index.js';
+import { renderText, type CorpusProfile } from '../src/features/profile/index.ts';
+import { createWorkspace } from '../src/runtime/index.ts';
+import { writeCorpus } from '../src/testing/index.ts';
 
-lockNetwork();
 const targetMiB = Number(process.argv[2] ?? 512);
 const giantMiB = Number(process.argv[3] ?? 128);
 
@@ -36,7 +35,7 @@ if (giantMiB > 0) {
   await new Promise<void>((r) => out.end(() => r()));
 }
 
-const cli = join(import.meta.dirname, 'cli.js');
+const cli = join(import.meta.dirname, '..', 'dist', 'cli', 'bin.js');
 const json = execFileSync(process.execPath, [cli, 'profile', root, '--json', '--top', '3'], { maxBuffer: 1 << 26 });
 const p = JSON.parse(json.toString()) as CorpusProfile;
 process.stdout.write(`${renderText(p)}\n`);
