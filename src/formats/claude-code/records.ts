@@ -158,6 +158,12 @@ export class ClaudeCodeRecords implements ScanHandler {
     this.resetRecord();
   }
 
+  incomplete(bytes: number): void {
+    this.malformed(bytes);
+  }
+
+  blank(): void {}
+
   private resetRecord(): void {
     this.stack.length = 0;
     this.block = -1;

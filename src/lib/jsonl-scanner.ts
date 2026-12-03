@@ -5,6 +5,13 @@
 // types, roles, tool names), and a hash when it is long, so a 300 MB transcript line costs the
 // same memory as a 1 KB one. Strings are skipped with Buffer.indexOf on the closing quote,
 // carrying backslash parity across chunk boundaries.
+//
+// In JSON Lines a raw line feed always ends a record (JSON escapes it inside strings), so a line
+// feed inside an open string, object or array means the line was cut short: its bytes so far are
+// reported as malformed and the next line starts a new record.
+//
+// Every input byte is reported exactly once: the bytes of every record, malformed line, blank
+// line and incomplete tail, plus one for each line feed, add up to the input's length.
 
 import { createHash, type Hash } from 'node:crypto';
 
@@ -12,30 +19,37 @@ import { createHash, type Hash } from 'node:crypto';
 export const SMALL_MAX = 64;
 /** Strings at least this long are hashed (for de-duplication). */
 export const HASH_MIN = 1024;
+/** Containers nested deeper than this make the line malformed. */
+export const MAX_DEPTH = 256;
 
 export interface ScanHandler {
   open(kind: 'object' | 'array'): void;
   close(): void;
   key(name: string): void;
-  /** A string value: its encoded length, its text if short, its hash if long. */
+  /** A string value: its encoded length (without quotes), its text if short, its hash if long. */
   string(bytes: number, text: string | undefined, hash: string | undefined): void;
   /** A number, true, false or null, as written (truncated past 32 characters). */
   primitive(raw: string): void;
-  /** One JSON Lines record ended; `bytes` excludes the newline. */
-  record(bytes: number): void;
-  /** A record could not be parsed; the scanner skipped to the next line. */
-  malformed(bytes: number): void;
+  /** A line held one JSON value. `bytes` excludes the line feed; `terminated` says one followed. */
+  record(bytes: number, terminated: boolean): void;
+  /** A line was not one JSON value; the events reported for it so far are void. */
+  malformed(bytes: number, terminated: boolean): void;
+  /** A line held only whitespace. */
+  blank(bytes: number, terminated: boolean): void;
+  /** The input ended inside a value: its last line is partial (a file still being written, or cut off). */
+  incomplete(bytes: number): void;
 }
 
 const QUOTE = 0x22, BACKSLASH = 0x5c, LF = 0x0a, CR = 0x0d, SPACE = 0x20, TAB = 0x09;
 const OPEN_OBJ = 0x7b, CLOSE_OBJ = 0x7d, OPEN_ARR = 0x5b, CLOSE_ARR = 0x5d, COLON = 0x3a, COMMA = 0x2c;
 const PRIMITIVE_MAX = 32;
 
-// scanner modes
+// what the scanner is in the middle of
 const VALUE = 0, STRING = 1, PRIMITIVE = 2, SKIP = 3;
 const OBJECT = 0, ARRAY = 1;
 
 export class JsonlScanner {
+  private readonly on: ScanHandler;
   private mode = VALUE;
   // container stack: kind per level, and whether an object expects a key next
   private kinds: number[] = [];
@@ -53,8 +67,6 @@ export class JsonlScanner {
 
   private prim = '';
 
-  private readonly on: ScanHandler;
-
   constructor(on: ScanHandler) {
     this.on = on;
   }
@@ -63,10 +75,12 @@ export class JsonlScanner {
     const n = buf.length;
     let i = 0;
     let mark = 0; // start of the bytes not yet counted into recordBytes
+    let lf = -1; // the next line feed at or after i (n if none), found once per line, not per string
     while (i < n) {
       switch (this.mode) {
         case STRING:
-          i = this.readString(buf, i, n);
+          if (lf < i) { lf = buf.indexOf(LF, i); if (lf < 0) lf = n; }
+          i = this.readString(buf, i, n, lf);
           continue;
         case PRIMITIVE:
           i = this.readPrimitive(buf, i, n);
@@ -75,7 +89,7 @@ export class JsonlScanner {
           const nl = buf.indexOf(LF, i);
           if (nl < 0) { i = n; continue; }
           this.recordBytes += nl - mark;
-          this.on.malformed(this.recordBytes);
+          this.on.malformed(this.recordBytes, true);
           this.reset();
           i = nl + 1;
           mark = i;
@@ -84,21 +98,24 @@ export class JsonlScanner {
       }
       const c = buf[i]!;
       if (c === LF) {
-        if (this.kinds.length === 0) {
-          this.recordBytes += i - mark;
-          if (this.sawValue) this.on.record(this.recordBytes); // a whitespace-only line is no record
-          this.reset();
-          mark = i + 1;
-        }
+        if (this.kinds.length > 0) { this.fail(); continue; } // a line cut inside an object or array
+        this.recordBytes += i - mark;
+        if (this.sawValue) this.on.record(this.recordBytes, true);
+        else this.on.blank(this.recordBytes, true);
+        this.reset();
         i++;
+        mark = i;
         continue;
       }
       if (c === SPACE || c === TAB || c === CR) { i++; continue; }
       const depth = this.kinds.length;
+      const wantsKey = depth > 0 && this.kinds[depth - 1] === OBJECT && this.expectKey[depth - 1] === true;
+      // a second value on a line, or a value where a key belongs
+      const misplaced = (depth === 0 && this.sawValue) || wantsKey;
       switch (c) {
         case OPEN_OBJ:
         case OPEN_ARR:
-          if (depth > 0 && this.kinds[depth - 1] === OBJECT && this.expectKey[depth - 1]) { this.fail(); i++; break; }
+          if (misplaced || depth >= MAX_DEPTH) { this.fail(); break; }
           this.kinds.push(c === OPEN_OBJ ? OBJECT : ARRAY);
           this.expectKey.push(c === OPEN_OBJ);
           this.sawValue = true;
@@ -107,21 +124,24 @@ export class JsonlScanner {
           break;
         case CLOSE_OBJ:
         case CLOSE_ARR:
-          if (depth === 0 || this.kinds[depth - 1] !== (c === CLOSE_OBJ ? OBJECT : ARRAY)) { this.fail(); i++; break; }
+          if (depth === 0 || this.kinds[depth - 1] !== (c === CLOSE_OBJ ? OBJECT : ARRAY)) { this.fail(); break; }
           this.kinds.pop();
           this.expectKey.pop();
           this.on.close();
           i++;
           break;
         case COLON:
+          if (depth === 0) { this.fail(); break; }
           i++;
           break;
         case COMMA:
-          if (depth > 0 && this.kinds[depth - 1] === OBJECT) this.expectKey[depth - 1] = true;
+          if (depth === 0) { this.fail(); break; }
+          if (this.kinds[depth - 1] === OBJECT) this.expectKey[depth - 1] = true;
           i++;
           break;
         case QUOTE:
-          this.strIsKey = depth > 0 && this.kinds[depth - 1] === OBJECT && this.expectKey[depth - 1] === true;
+          if (depth === 0 && this.sawValue) { this.fail(); break; }
+          this.strIsKey = wantsKey;
           this.strBytes = 0;
           this.headLen = 0;
           this.hash = null;
@@ -131,7 +151,7 @@ export class JsonlScanner {
           i++;
           break;
         default:
-          if (depth > 0 && this.kinds[depth - 1] === OBJECT && this.expectKey[depth - 1]) { this.fail(); i++; break; }
+          if (misplaced) { this.fail(); break; }
           this.prim = '';
           this.sawValue = true;
           this.mode = PRIMITIVE;
@@ -141,13 +161,17 @@ export class JsonlScanner {
     this.recordBytes += n - mark;
   }
 
-  /** Call at end of input: a final record without a trailing newline still counts. */
+  /** Call at end of input: reports the last line, which may lack a line feed or be partial. */
   end(): void {
     if (this.mode === PRIMITIVE) this.finishPrimitive();
-    if (this.mode === SKIP || this.mode === STRING || this.kinds.length > 0) {
-      if (this.recordBytes > 0) this.on.malformed(this.recordBytes);
+    if (this.mode === SKIP) {
+      this.on.malformed(this.recordBytes, false);
+    } else if (this.mode === STRING || this.kinds.length > 0) {
+      this.on.incomplete(this.recordBytes);
     } else if (this.sawValue) {
-      this.on.record(this.recordBytes);
+      this.on.record(this.recordBytes, false);
+    } else if (this.recordBytes > 0) {
+      this.on.blank(this.recordBytes, false);
     }
     this.reset();
   }
@@ -161,16 +185,19 @@ export class JsonlScanner {
     this.hash = null;
   }
 
+  /** The line is malformed: skip to its line feed, which reports it. */
   private fail(): void {
     this.mode = SKIP;
     this.kinds.length = 0;
     this.expectKey.length = 0;
+    this.hash = null;
   }
 
-  private readString(buf: Buffer, start: number, n: number): number {
+  private readString(buf: Buffer, start: number, n: number, lf: number): number {
     let from = start;
     for (;;) {
       const q = buf.indexOf(QUOTE, from);
+      if (lf < (q < 0 ? n : q)) { this.fail(); return lf; } // a raw line feed: the string was cut
       if (q < 0) {
         this.take(buf, start, n);
         // backslashes at the end of this chunk carry into the next one

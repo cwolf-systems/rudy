@@ -1,20 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { HASH_MIN, JsonlScanner, SMALL_MAX, type ScanHandler } from '../../src/lib/index.ts';
+import { HASH_MIN, JsonlScanner, MAX_DEPTH, SMALL_MAX, type ScanHandler } from '../../src/lib/index.ts';
 import { seeded, text, type Rng } from '../../src/testing/index.ts';
 
 type Event = string;
+const LINE_ENDS = /^(record|malformed|blank|incomplete) /;
 
 function recorder(): { handler: ScanHandler; events: Event[] } {
   const events: Event[] = [];
+  const end = (t: boolean): string => (t ? 'lf' : 'eof');
   const handler: ScanHandler = {
     open: (k) => events.push(`open ${k}`),
     close: () => events.push('close'),
     key: (k) => events.push(`key ${k}`),
     string: (bytes, t, h) => events.push(`string ${bytes} ${t ?? '-'} ${h ?? '-'}`),
     primitive: (raw) => events.push(`prim ${raw}`),
-    record: (bytes) => events.push(`record ${bytes}`),
-    malformed: (bytes) => events.push(`malformed ${bytes}`),
+    record: (bytes, t) => events.push(`record ${bytes} ${end(t)}`),
+    malformed: (bytes, t) => events.push(`malformed ${bytes} ${end(t)}`),
+    blank: (bytes, t) => events.push(`blank ${bytes} ${end(t)}`),
+    incomplete: (bytes) => events.push(`incomplete ${bytes} eof`),
   };
   return { handler, events };
 }
@@ -71,6 +75,18 @@ function scanInChunks(input: Buffer, rng: Rng, maxChunk: number): Event[] {
   return events;
 }
 
+const lineEnds = (events: Event[]): Event[] => events.filter((e) => LINE_ENDS.test(e));
+
+/** Bytes reported across all line events, counting each line feed once. */
+function reportedBytes(events: Event[]): number {
+  let sum = 0;
+  for (const e of lineEnds(events)) {
+    const [, bytes, end] = e.split(' ');
+    sum += Number(bytes) + (end === 'lf' ? 1 : 0);
+  }
+  return sum;
+}
+
 describe('JsonlScanner', () => {
   it('reports what JSON.parse sees, whatever the chunking', () => {
     const rng = seeded(7);
@@ -79,9 +95,34 @@ describe('JsonlScanner', () => {
       const lines = values.map((v) => JSON.stringify(v));
       const input = Buffer.from(`${lines.join('\n')}\n`);
       const want: Event[] = [];
-      values.forEach((v, i) => { expected(v, want); want.push(`record ${Buffer.byteLength(lines[i]!)}`); });
+      values.forEach((v, i) => { expected(v, want); want.push(`record ${Buffer.byteLength(lines[i]!)} lf`); });
       for (const max of [1, 3, 64, 4096, input.length]) {
         expect(scanInChunks(input, seeded(round * 31 + max), max)).toEqual(want);
+      }
+    }
+  });
+
+  it('reports every byte exactly once, one line event per line, on damaged input at any chunking', () => {
+    const rng = seeded(8);
+    for (let round = 0; round < 60; round++) {
+      const lines: { text: string; valid: boolean }[] = [];
+      for (let k = 0; k < 8; k++) {
+        const valid = JSON.stringify({ v: randomValue(rng, 0) });
+        const r = rng();
+        if (r < 0.5) lines.push({ text: valid, valid: true });
+        else if (r < 0.75) lines.push({ text: valid.slice(0, 1 + Math.floor(rng() * (valid.length - 1))), valid: false }); // cut short
+        else if (r < 0.85) lines.push({ text: ' \t\r'.slice(0, Math.floor(rng() * 4)), valid: false }); // blank
+        else lines.push({ text: Buffer.from(Array.from({ length: Math.floor(rng() * 40) }, () => { const b = Math.floor(rng() * 256); return b === 10 ? 32 : b; })).toString('latin1'), valid: false });
+      }
+      const input = Buffer.from(`${lines.map((l) => l.text).join('\n')}\n`, 'latin1');
+      for (const max of [1, 5, 300, input.length]) {
+        const events = scanInChunks(input, seeded(round * 17 + max), max);
+        expect(reportedBytes(events)).toBe(input.length);
+        const ends = lineEnds(events);
+        expect(ends).toHaveLength(lines.length);
+        lines.forEach((l, i) => {
+          if (l.valid) expect(ends[i]).toBe(`record ${Buffer.byteLength(l.text, 'latin1')} lf`);
+        });
       }
     }
   });
@@ -101,7 +142,7 @@ describe('JsonlScanner', () => {
     for (let max = 1; max < 8; max++) {
       expect(scanInChunks(line, seeded(max), max)).toEqual([
         'open object', 'key k', `string ${s.length} ${JSON.parse(`"${s}"`) as string} -`, 'key n', 'prim 1', 'close',
-        `record ${line.length - 1}`,
+        `record ${line.length - 1} lf`,
       ]);
     }
   });
@@ -110,14 +151,53 @@ describe('JsonlScanner', () => {
     const input = Buffer.from('{"a":1}\n{"a":1]x\n{"b":2}');
     const events = scanInChunks(input, seeded(3), 2);
     expect(events).toEqual([
-      'open object', 'key a', 'prim 1', 'close', 'record 7',
-      'open object', 'key a', 'prim 1', 'malformed 8',
-      'open object', 'key b', 'prim 2', 'close', 'record 7',
+      'open object', 'key a', 'prim 1', 'close', 'record 7 lf',
+      'open object', 'key a', 'prim 1', 'malformed 8 lf',
+      'open object', 'key b', 'prim 2', 'close', 'record 7 eof',
     ]);
   });
 
-  it('accepts CRLF line ends and blank lines', () => {
-    const events = scanInChunks(Buffer.from('{"a":1}\r\n\r\n{"b":true}\r\n'), seeded(4), 3);
-    expect(events.filter((e) => e.startsWith('record') || e.startsWith('malformed'))).toEqual(['record 8', 'record 11']);
+  it('ends a record at a raw line feed inside a string: the cut line is malformed and every record after it counts', () => {
+    const cut = '{"type":"user","message":{"content":"half a sent';
+    const input = Buffer.from(`${cut}\n{"a":1}\n{"b":"x"}\n{"c":[1,2]}\n`);
+    for (const max of [1, 2, 7, input.length]) {
+      expect(lineEnds(scanInChunks(input, seeded(max), max))).toEqual([
+        `malformed ${cut.length} lf`, 'record 7 lf', 'record 9 lf', 'record 11 lf',
+      ]);
+    }
+  });
+
+  it('ends a record at a raw line feed inside an object or array', () => {
+    const cut = '{"type":"assistant","message":{"content":[{"type":"text"},';
+    const input = Buffer.from(`${cut}\n{"a":1}\n[1,\n{"b":2}\n`);
+    for (const max of [1, 3, input.length]) {
+      expect(lineEnds(scanInChunks(input, seeded(max), max))).toEqual([
+        `malformed ${cut.length} lf`, 'record 7 lf', 'malformed 3 lf', 'record 7 lf',
+      ]);
+    }
+  });
+
+  it('tells a missing final line feed from a partial last line', () => {
+    expect(lineEnds(scanInChunks(Buffer.from('{"a":1}\n{"b":2}'), seeded(1), 4))).toEqual(['record 7 lf', 'record 7 eof']);
+    expect(lineEnds(scanInChunks(Buffer.from('{"a":1}\n{"b":"tru'), seeded(1), 4))).toEqual(['record 7 lf', 'incomplete 9 eof']);
+    expect(lineEnds(scanInChunks(Buffer.from('{"a":1}\n{"b":[1,'), seeded(1), 4))).toEqual(['record 7 lf', 'incomplete 8 eof']);
+  });
+
+  it('counts blank lines, CRLF line ends and whitespace', () => {
+    const events = scanInChunks(Buffer.from('{"a":1}\r\n\r\n  \n{"b":true}\r\n \t'), seeded(4), 3);
+    expect(lineEnds(events)).toEqual(['record 8 lf', 'blank 1 lf', 'blank 2 lf', 'record 11 lf', 'blank 2 eof']);
+  });
+
+  it('allows one value per line', () => {
+    expect(lineEnds(scanInChunks(Buffer.from('{"a":1} {"b":2}\n"x" 1\n{"c":3}\n'), seeded(5), 64)))
+      .toEqual(['malformed 15 lf', 'malformed 5 lf', 'record 7 lf']);
+  });
+
+  it(`refuses nesting deeper than ${MAX_DEPTH}`, () => {
+    const at = (d: number): string => `${'['.repeat(d)}${']'.repeat(d)}`;
+    const input = Buffer.from(`${at(MAX_DEPTH)}\n${at(MAX_DEPTH + 1)}\n{"a":1}\n`);
+    expect(lineEnds(scanInChunks(input, seeded(6), 100))).toEqual([
+      `record ${2 * MAX_DEPTH} lf`, `malformed ${2 * MAX_DEPTH + 2} lf`, 'record 7 lf',
+    ]);
   });
 });
