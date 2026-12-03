@@ -35,6 +35,9 @@ up to the file sizes exactly; the tests check that.
 
 Adapters for other agents (Codex, Cursor, Gemini) produce the same events and categories.
 
+The profiler itself needs no store: it is one pass producing a few kilobytes of totals. Only the
+skeleton and what is built on it are persisted.
+
 ## 3. Model: the event skeleton
 
 One compact row per event, the system of record for everything after parsing:
@@ -43,10 +46,65 @@ One compact row per event, the system of record for everything after parsing:
 session, parent, t, kind, actor, tool, arg_digest, result_len, result_hash, is_error, text_ref
 ```
 
-stored with Node's built-in `node:sqlite` (no dependency). Text bodies go to a content-addressed
+in a store chosen by measurement (the bake-off below). Text bodies go to a content-addressed
 store keyed by hash, so the second copy of each tool result, repeated file reads and identical
 agent briefs are stored once; analysis keeps only bounded excerpts (head and tail). Append-only
 transcripts are re-read only from their new tail, by byte offset and hash.
+
+Transcripts are never parsed by the store: the scanner turns them into compact events and the
+store receives only those. (A database JSON reader would also build the large values the scanner
+avoids, and DuckDB's caps object size, 16 MB by default, below the largest real records.)
+
+### 3a. Choosing the store: a bake-off, registered before it runs
+
+**Question.** Which store holds the skeleton and answers the analysis queries within a fixed
+memory budget?
+
+**Arms.**
+
+- **A. DuckDB** (`@duckdb/node-api`, one pinned version): columnar, vectorised, out of core
+  under `SET memory_limit`. Locked down for the run: extension auto-install and auto-load off,
+  no `httpfs`, external access limited to the work folder.
+- **B. `node:sqlite`**: built into Node, no dependency; a row store, WAL mode, indexes on the
+  query keys.
+- **C. Columnar segments**: rudy's own append-only typed-array files per column, with the
+  queries written by hand. The no-dependency columnar baseline.
+
+**Input.** A synthetic skeleton from a seeded generator, shaped like the profiler's measurements:
+50 million events over 100,000 sessions (80% subagents, a few sessions of over a million
+events), with branches, pull request and issue numbers and file paths drawn from shared pools so
+work streams exist to be found.
+
+**Workload.**
+
+| Query | What it does |
+|---|---|
+| Q1 ingest | stream all events in, in session order |
+| Q2 session features | per session: counts by kind, tool mix, error streaks, idle gaps |
+| Q3 window features | the same per person-hour window |
+| Q4 lane join | each subagent's events joined to the parent call that started it |
+| Q5 work-stream links | session pairs sharing a branch, PR, issue or file (the union-find input) |
+| Q6 incremental | append 1% new events to existing sessions, then re-run Q2 for those sessions |
+
+**Metrics, fixed now.** Ingest rate (events/s); **peak RSS under a 512 MiB budget**, measured by
+the OS for the whole process; latency of Q2–Q6, median of 3 warm runs and 1 cold run; on-disk
+size; installed size; lines of integration code; and whether network access can be disabled and
+**shown** disabled (a load of a network extension must fail).
+
+**Decision rule.**
+
+1. An arm is out if it exceeds the memory budget on any query, or its network access cannot be
+   shown disabled.
+2. Of the rest, the lowest sum of warm Q2–Q6 medians wins, unless its ingest rate is under a
+   third of the best arm's.
+3. Within 20% on that sum, the arm with fewer dependencies wins.
+
+**Predictions (to be scored, losers included).** A wins Q2–Q5 by at least 5x over B. C wins
+ingest and size but loses Q4–Q5 by at least 3x to A. B stays within the budget but is slowest on
+Q3 and Q5. Any of these failing is reported as such.
+
+**Kept.** The harness lives in `bench/skeleton-store/` with the exact commands; the results table
+goes here with every arm's figures.
 
 ## 4. Lanes, not peer sessions
 
